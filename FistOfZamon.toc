@@ -1,0 +1,27 @@
+## Interface: 16001
+## Title: |cffffd100Fist of Zamon|r
+## Notes: Narzędzia gildii Fist of Zamon: skład, dungeony, wydarzenia, czat, profesje, skarbiec, mapa, rankingi.
+## Author: Fist of Zamon
+## Version: 1.0.50
+## SavedVariables: FistOfZamonDB
+## SavedVariablesPerCharacter: FistOfZamonCharDB
+## IconTexture: Interface\AddOns\FistOfZamon\Media\icon
+
+Core.lua
+Locale.lua
+Comm.lua
+UI.lua
+Gate.lua
+Profile.lua
+Roster.lua
+Professions.lua
+Dungeons.lua
+Events.lua
+Chat.lua
+Bank.lua
+Map.lua
+PvPStats.lua
+Rankings.lua
+Recruit.lua
+Settings.lua
+Sync.lua
