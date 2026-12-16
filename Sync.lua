@@ -6,6 +6,7 @@ local Comm = FOZ.Comm
 local pending, answered = {}, {}
 
 Comm:Register("SYNQ", function(sender)
+    for _, hook in ipairs(FOZ.syncRequestHooks or {}) do pcall(hook, sender) end
     if answered[sender] and GetTime() - answered[sender] < 600 then return end
     pending[sender] = true
     FOZ:After(3 + math.random() * 8, function()

@@ -21,7 +21,7 @@ local popup
 local function ShowNewEvents()
     local list = {}
     for id, ev in pairs(Events()) do
-        if not ev.del and ev.time > time() and not Seen()[id] and ev.creator ~= FOZ.player then list[#list + 1] = ev end
+        if not ev.del and ev.time > time() and not Seen()[id] and ev.creator ~= FOZ.player and Visible(ev) then list[#list + 1] = ev end
     end
     if #list == 0 then return end
     table.sort(list, function(a, b) return a.time < b.time end)
@@ -71,22 +71,63 @@ local function ShowNewEvents()
     popup:Show()
 end
 
-local function Encode(ev)
-    return table.concat({ ev.id, ev.rev, ev.del and 1 or 0, ev.time, ev.creator, FOZ.Clean(ev.title), FOZ.Clean(ev.desc), ev.kind or 4 }, "^")
+-- Prywatne wydarzenia: ev.inv = lista zaproszonych osób (nil = cała gildia)
+local function IsInvited(ev, name)
+    if not ev.inv then return true end
+    if ev.creator == name then return true end
+    for _, n in ipairs(ev.inv) do if n == name then return true end end
+    return false
+end
+local function Visible(ev) return IsInvited(ev, FOZ.player) end
+local function Online(n) local m = FOZ.roster and FOZ.roster[n]; return m and m.online end
+-- adresaci wiadomości o prywatnym wydarzeniu (bez siebie); nil = cała gildia
+local function Targets(ev)
+    if not ev.inv then return nil end
+    local t, seen = {}, { [FOZ.player] = true }
+    for _, n in ipairs(ev.inv) do if not seen[n] then seen[n] = true; t[#t + 1] = n end end
+    if not seen[ev.creator] then t[#t + 1] = ev.creator end
+    return t
+end
+local function SendSmall(ev, typ, ...)
+    local t = Targets(ev)
+    if not t then Comm:Send(typ, "GUILD", nil, ...); return end
+    for _, n in ipairs(t) do if Online(n) then Comm:Send(typ, "WHISPER", n, ...) end end
 end
 
-local function SendEvent(ev) Comm:SendBig("EVT", "GUILD", nil, Encode(ev)) end
+local function Encode(ev)
+    return table.concat({ ev.id, ev.rev, ev.del and 1 or 0, ev.time, ev.creator, FOZ.Clean(ev.title), FOZ.Clean(ev.desc), ev.kind or 4, ev.inv and table.concat(ev.inv, ";") or "" }, "^")
+end
+
+local function SendEvent(ev, only)
+    local payload = Encode(ev)
+    local t = only or Targets(ev)
+    if not t then Comm:SendBig("EVT", "GUILD", nil, payload); return end
+    for _, n in ipairs(t) do if Online(n) then Comm:SendBig("EVT", "WHISPER", n, payload) end end
+end
 
 local function MergeEvent(payload, sender)
-    local id, rev, del, t, creator, title, desc, kind = strsplit("^", payload)
+    local id, rev, del, t, creator, title, desc, kind, inv = strsplit("^", payload)
     rev, t = tonumber(rev), tonumber(t)
     if not id or not rev or not t then return end
     -- twórca wydarzenia musi mieć prawo tworzenia wydarzeń (gdy skład jest znany)
     if next(FOZ.roster) and not FOZ:HasPerm("eventRank", creator) and not FOZ:IsOfficer(creator) then return end
     local ev = Events()[id]
     if ev and ev.rev >= rev then return end
+    local invList
+    if inv and inv ~= "" then
+        invList = {}
+        for n in inv:gmatch("[^;]+") do invList[#invList + 1] = n end
+    end
+    -- prywatne wydarzenie: przyjmij tylko jeśli jesteś zaproszony (anulowanie znanego wydarzenia zawsze)
+    if invList and del ~= "1" and creator ~= FOZ.player then
+        local mine = false
+        for _, n in ipairs(invList) do if n == FOZ.player then mine = true end end
+        if not mine then return end
+    end
+    if del == "1" and not ev then return end
     local isNew = ev == nil
     ev = ev or { id = id, signups = {} }
+    ev.inv = invList
     ev.rev, ev.del, ev.time, ev.creator, ev.title, ev.desc = rev, del == "1", t, creator, title or "", desc or ""
     ev.kind = tonumber(kind) or 4
     Events()[id] = ev
@@ -105,6 +146,7 @@ local function ValidRole(r) return (r == "T" or r == "H" or r == "D") and r or n
 Comm:Register("EVS", function(sender, _, id, status, role)
     local ev = Events()[id]
     if not ev then return end
+    if ev.inv and not IsInvited(ev, sender) then return end
     ev.signups[sender] = (status ~= "-") and status or nil
     ev.roles = ev.roles or {}
     ev.roles[sender] = (status ~= "-") and ValidRole(role) or nil
@@ -115,6 +157,7 @@ Comm:Register("EVA", function(sender, _, payload)
     local id, list = (payload or ""):match("^(.-)%^(.*)$")
     local ev = id and Events()[id]
     if not ev then return end
+    if ev.inv and not IsInvited(ev, sender) then return end
     for entry in list:gmatch("[^;]+") do
         local n, s, r = entry:match("^(.-):(%u):?(%u?)$")
         if n and STATUS_NAME[s] then
@@ -131,12 +174,33 @@ FOZ:RegisterSyncProvider(function()
     local sent = 0
     for _, ev in pairs(Events()) do
         if sent >= 12 then break end
-        if ev.time > time() - 86400 then
+        if ev.time > time() - 86400 and not ev.inv then
             SendEvent(ev)
             local t = {}
             for n, s in pairs(ev.signups) do t[#t + 1] = n .. ":" .. s .. ((ev.roles and ev.roles[n]) and (":" .. ev.roles[n]) or "") end
             if #t > 0 then Comm:SendBig("EVA", "GUILD", nil, ev.id .. "^" .. table.concat(t, ";")) end
             sent = sent + 1
+        end
+    end
+end)
+
+-- Prywatne wydarzenia: przy prośbie o synchronizację (SYNQ) wyślij je szeptem osobie zaproszonej
+FOZ.syncRequestHooks = FOZ.syncRequestHooks or {}
+local lastPriv = {}
+table.insert(FOZ.syncRequestHooks, function(requester)
+    if lastPriv[requester] and GetTime() - lastPriv[requester] < 300 then return end
+    lastPriv[requester] = GetTime()
+    for _, ev in pairs(Events()) do
+        if ev.inv and not ev.del and ev.time > time() - 86400 and IsInvited(ev, FOZ.player) and IsInvited(ev, requester) and requester ~= FOZ.player then
+            -- twórca odpowiada zawsze, zaproszeni - co trzeci (żeby nie zalewać wiadomościami)
+            if ev.creator == FOZ.player or math.random(3) == 1 then
+                FOZ:After(2 + math.random() * 6, function()
+                    SendEvent(ev, { requester })
+                    local t = {}
+                    for n, st in pairs(ev.signups) do t[#t + 1] = n .. ":" .. st .. ((ev.roles and ev.roles[n]) and (":" .. ev.roles[n]) or "") end
+                    if #t > 0 and Online(requester) then Comm:SendBig("EVA", "WHISPER", requester, ev.id .. "^" .. table.concat(t, ";")) end
+                end)
+            end
         end
     end
 end)
@@ -151,7 +215,7 @@ local function SetSignup(ev, status)
     if status == "-" then ev.signups[FOZ.player] = nil else ev.signups[FOZ.player] = status end
     ev.roles = ev.roles or {}
     ev.roles[FOZ.player] = role
-    Comm:Send("EVS", "GUILD", nil, ev.id, status, role or "")
+    SendSmall(ev, "EVS", ev.id, status, role or "")
     FOZ:RefreshPanel("events")
 end
 
@@ -174,15 +238,21 @@ local function AddToGameCalendar(ev)
             if Cal.EventSetType then Cal.EventSetType(ev.kind or 4) end
             Cal.EventSetDate(d.month, d.day, d.year)
             Cal.EventSetTime(d.hour, d.min)
+            if ev.inv and Cal.EventInvite then
+                for _, n in ipairs(ev.inv) do pcall(Cal.EventInvite, n) end
+            end
             Cal.AddEvent()
         end)
         if not ok then pcall(Cal.CloseEvent) end
         return ok, err
     end
-    local ok, err = try("CreateGuildSignUpEvent")
-    if ok then return true, "wydarzenie gildii" end
+    local ok, err
+    if not ev.inv then
+        ok, err = try("CreateGuildSignUpEvent")
+        if ok then return true, "wydarzenie gildii" end
+    end
     ok, err = try("CreatePlayerEvent")
-    if ok then return true, "wydarzenie własne" end
+    if ok then return true, ev.inv and "wydarzenie prywatne z zaproszeniami" or "wydarzenie własne" end
     return false, tostring(err or "błąd API kalendarza")
 end
 
@@ -231,7 +301,7 @@ local function UpdateInGame(ev, oldTitle, oldTime)
     return ok and res
 end
 
-local function Create(title, dateStr, timeStr, desc, existing, kind, calSync)
+local function Create(title, dateStr, timeStr, desc, existing, kind, calSync, inv)
     if not FOZ:HasPerm("eventRank") and not FOZ:IsOfficer() then FOZ:Print("Twoja ranga nie ma prawa tworzenia wydarzeń."); return false end
     local y, m, d = dateStr:match("^(%d+)-(%d+)-(%d+)$")
     local hh, mm = timeStr:match("^(%d+):(%d+)$")
@@ -249,7 +319,24 @@ local function Create(title, dateStr, timeStr, desc, existing, kind, calSync)
     ev.rev = ev.rev + 1
     ev.time, ev.creator, ev.title, ev.desc, ev.del = t, FOZ.player, FOZ.Clean(title):sub(1, 50), FOZ.Clean(desc):sub(1, 150), false
     ev.kind = kind or ev.kind or 4
+    local oldInv = ev.inv
+    ev.inv = (inv and #inv > 0) and inv or nil
     Events()[ev.id] = ev
+    -- osoby usunięte z listy zaproszonych dostają anulowanie wydarzenia
+    if oldInv then
+        local removed = {}
+        for _, n in ipairs(oldInv) do
+            local still = false
+            for _, m in ipairs(ev.inv or {}) do if m == n then still = true end end
+            if not still and n ~= FOZ.player then removed[#removed + 1] = n end
+        end
+        if #removed > 0 then
+            local tomb = {}
+            for k, v in pairs(ev) do tomb[k] = v end
+            tomb.del, tomb.inv = true, oldInv
+            SendEvent(tomb, removed)
+        end
+    end
     SendEvent(ev)
     SetSignup(ev, "Y")
     Seen()[ev.id] = true
@@ -319,7 +406,7 @@ FOZ:RegisterPanel("events", "Wydarzenia", 3, function(parent)
     end, function(r, ev)
         r.dt:SetText("|cffffd100" .. date("%d.%m %H:%M", ev.time) .. "|r")
         local mine = ev.signups[FOZ.player]
-        r.tt:SetText((mine == "Y" and "|cff55ff55+|r " or "") .. ev.title)
+        r.tt:SetText((mine == "Y" and "|cff55ff55+|r " or "") .. (ev.inv and "|cffff9900[P]|r " or "") .. ev.title)
     end)
     list:SetPoint("TOPLEFT", 4, -24)
 
@@ -387,7 +474,7 @@ FOZ:RegisterPanel("events", "Wydarzenia", 3, function(parent)
     d.edit, d.del = edit, del
 
     -- formularz tworzenia/edycji
-    local f = UI.Frame(p, 380, 290, UI.C.bg)
+    local f = UI.Frame(p, 380, 340, UI.C.bg)
     f:SetPoint("CENTER", 0, 20)
     f:SetFrameLevel(p:GetFrameLevel() + 20)
     f:EnableMouse(true)
@@ -410,12 +497,25 @@ FOZ:RegisterPanel("events", "Wydarzenia", 3, function(parent)
         b:SetLabel(KindName(f.kind))
     end)
     f.kindBtn:SetPoint("TOPLEFT", 100, -162)
+    f.invSel = {}
+    UI.Text(f, "Zaproszeni:"):SetPoint("TOPLEFT", 12, -196)
+    f.invBtn = UI.Button(f, "Wszyscy w gildii", 200, 22, function() p.picker:Open(f.invSel, function() f:UpdateInv() end) end)
+    f.invBtn:SetPoint("TOPLEFT", 100, -192)
+    function f:UpdateInv()
+        local n = 0
+        for _ in pairs(f.invSel) do n = n + 1 end
+        f.invBtn:SetLabel(n == 0 and FOZ.T("Wszyscy w gildii") or (FOZ.T("Wybrane osoby") .. ": " .. n))
+    end
     f.calBtn = UI.Toggle(f, "Dodaj do kalendarza gry", 250,
         function() return FOZ.db.settings.calSync ~= false end,
         function(v) FOZ.db.settings.calSync = v end)
-    f.calBtn:SetPoint("TOPLEFT", 12, -194)
+    f.calBtn:SetPoint("TOPLEFT", 12, -226)
     local ok = UI.Button(f, "Zapisz", 100, 26, function()
-        if Create(f.title:GetText(), f.date:GetText(), f.time:GetText(), f.desc:GetText(), f.editing, f.kind, FOZ.db.settings.calSync ~= false) then
+        local inv = {}
+        for n in pairs(f.invSel) do inv[#inv + 1] = n end
+        table.sort(inv)
+        if #inv > 25 then FOZ:Print(FOZ.T("Maksymalnie 25 zaproszonych osób.")); return end
+        if Create(f.title:GetText(), f.date:GetText(), f.time:GetText(), f.desc:GetText(), f.editing, f.kind, FOZ.db.settings.calSync ~= false, inv) then
             f:Hide()
             p:Refresh()
         end
@@ -428,6 +528,9 @@ FOZ:RegisterPanel("events", "Wydarzenia", 3, function(parent)
         f.kind = ev and ev.kind or 4
         f.kindBtn:SetLabel(KindName(f.kind))
         f.calBtn.Paint()
+        f.invSel = {}
+        if ev and ev.inv then for _, n in ipairs(ev.inv) do f.invSel[n] = true end end
+        f:UpdateInv()
         if ev then
             f.title:SetText(ev.title); f.date:SetText(date("%Y-%m-%d", ev.time)); f.time:SetText(date("%H:%M", ev.time)); f.desc:SetText(ev.desc)
         else
@@ -438,11 +541,65 @@ FOZ:RegisterPanel("events", "Wydarzenia", 3, function(parent)
     newBtn:SetScript("OnClick", function(s) if s.on then f:Open(nil) end end)
     p.form = f
 
+    -- wybór zaproszonych osób
+    local pk = UI.Frame(p, 380, 420, UI.C.bg)
+    pk:SetPoint("CENTER", 0, 10)
+    pk:SetFrameLevel(f:GetFrameLevel() + 20)
+    pk:EnableMouse(true)
+    pk:Hide()
+    UI.Text(pk, "Zaproś na wydarzenie", "GameFontNormalLarge"):SetPoint("TOPLEFT", 12, -10)
+    local q = UI.EditBox(pk, 200, 22, 30)
+    q:SetPoint("TOPLEFT", 12, -40)
+    local cnt = UI.Text(pk, "", "GameFontDisableSmall")
+    cnt:SetPoint("LEFT", q, "RIGHT", 10, 0)
+    local plist = UI.List(pk, 356, 12, 24, function(r)
+        r.t = UI.Text(r, ""); r.t:SetPoint("LEFT", 4, 0); r.t:SetWidth(250)
+        r.k = UI.Text(r, ""); r.k:SetPoint("LEFT", 256, 0); r.k:SetWidth(80)
+        r:SetScript("OnClick", function(sf)
+            local it = sf.item
+            if not it then return end
+            if pk.sel[it.name] then pk.sel[it.name] = nil else pk.sel[it.name] = true end
+            pk:Refresh()
+        end)
+    end, function(r, it)
+        r.t:SetText((pk.sel[it.name] and "|cff55ff55[x]|r " or "|cff777777[ ]|r ") .. FOZ:ColorName(it.name))
+        r.k:SetText(it.online and "|cff55ff55online|r" or "|cff777777offline|r")
+    end)
+    plist:SetPoint("TOPLEFT", 12, -70)
+    function pk:Refresh()
+        local rows, n, qs = {}, 0, (q:GetText() or ""):lower()
+        for _ in pairs(pk.sel) do n = n + 1 end
+        for _, e in ipairs(FOZ.rosterList) do
+            if e.name ~= FOZ.player and (qs == "" or e.name:lower():find(qs, 1, true)) then
+                rows[#rows + 1] = { name = e.name, online = e.online }
+            end
+        end
+        table.sort(rows, function(a, b)
+            if (a.online and 1 or 0) ~= (b.online and 1 or 0) then return a.online end
+            return a.name < b.name
+        end)
+        plist:SetData(rows)
+        cnt:SetText(FOZ.T("Wybrane osoby") .. ": " .. n)
+    end
+    q:SetScript("OnTextChanged", function() pk:Refresh() end)
+    local clear = UI.Button(pk, "Wszyscy w gildii", 140, 24, function() pk.sel = {}; for k in pairs(pk.target) do pk.target[k] = nil end; pk:Refresh() end)
+    clear:SetPoint("BOTTOMLEFT", 12, 12)
+    local done = UI.Button(pk, "Gotowe", 100, 24, function() pk:Hide(); if pk.cb then pk.cb() end end)
+    done:SetPoint("BOTTOMRIGHT", -12, 12)
+    function pk:Open(target, cb)
+        pk.target, pk.cb = target, cb
+        pk.sel = target            -- edytujemy bezpośrednio zbiór formularza
+        q:SetText("")
+        pk:Refresh()
+        pk:Show()
+    end
+    p.picker = pk
+
     function p:ShowDetail()
         local ev = selected
         if ev and Events()[ev.id] and not Events()[ev.id].del then
             d.title:SetText(ev.title)
-            d.meta:SetText(string.format("%s   |cff999999%s · Organizator: %s|r", date("%d.%m.%Y, %H:%M", ev.time), KindName(ev.kind or 4), ev.creator))
+            d.meta:SetText(string.format("%s   |cff999999%s · Organizator: %s%s|r", date("%d.%m.%Y, %H:%M", ev.time), KindName(ev.kind or 4), ev.creator, ev.inv and (" · " .. FOZ.T("prywatne")) or ""))
             d.desc:SetText(ev.desc ~= "" and ev.desc or "|cff999999(brak opisu)|r")
             local groups = { Y = {}, M = {}, N = {} }
             local cnt = { T = 0, H = 0, D = 0 }
@@ -453,7 +610,9 @@ FOZ:RegisterPanel("events", "Wydarzenia", 3, function(parent)
                     table.insert(groups[s], FOZ:ColorName(name) .. (r and (" " .. FOZ.ROLE_COLOR[r] .. "(" .. FOZ.ROLE_NAME[r] .. ")|r") or ""))
                 end
             end
-            local lines = { string.format("%sTank %d|r  ·  %sHeal %d|r  ·  %sDPS %d|r", FOZ.ROLE_COLOR.T, cnt.T, FOZ.ROLE_COLOR.H, cnt.H, FOZ.ROLE_COLOR.D, cnt.D) }
+            local lines = {}
+            if ev.inv then lines[1] = "|cffff9900" .. FOZ.T("Zaproszeni") .. " (" .. #ev.inv .. "):|r " .. table.concat(ev.inv, ", ") end
+            lines[#lines + 1] = string.format("%sTank %d|r  ·  %sHeal %d|r  ·  %sDPS %d|r", FOZ.ROLE_COLOR.T, cnt.T, FOZ.ROLE_COLOR.H, cnt.H, FOZ.ROLE_COLOR.D, cnt.D)
             for _, s in ipairs({ "Y", "M", "N" }) do
                 table.sort(groups[s])
                 lines[#lines + 1] = string.format("%s%s (%d):|r %s", STATUS_COLOR[s], STATUS_NAME[s], #groups[s], table.concat(groups[s], ", "))
@@ -477,7 +636,7 @@ FOZ:RegisterPanel("events", "Wydarzenia", 3, function(parent)
     function p:Refresh()
         local rows = {}
         for _, ev in pairs(Events()) do
-            if not ev.del and ev.time > time() - 6 * 3600 then rows[#rows + 1] = ev end
+            if not ev.del and ev.time > time() - 6 * 3600 and Visible(ev) then rows[#rows + 1] = ev end
         end
         table.sort(rows, function(a, b) return a.time < b.time end)
         if selected then selected = Events()[selected.id]; list.selected = selected end

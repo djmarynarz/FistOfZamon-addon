@@ -61,7 +61,7 @@ FOZ:RegisterPanel("settings", "Ustawienia", 10, function(parent)
 
     -- Rola (Tank/Heal/DPS) widoczna dla gildii
     UI.Text(p, "Rola:"):SetPoint("TOPLEFT", 400, -154)
-    local roleDD = UI.Dropdown(p, 100, function()
+    local roleDD = UI.Dropdown(p, 76, function()
         return {
             { text = "Nie wybrano", value = "" },
             { text = "Tank", value = "T" },
@@ -73,9 +73,25 @@ FOZ:RegisterPanel("settings", "Ustawienia", 10, function(parent)
         FOZ:SendHello()
         FOZ:Fire("PROFILE")
     end)
-    roleDD:SetPoint("TOPLEFT", 524, -147)
+    roleDD:SetPoint("TOPLEFT", 440, -147)
     local r0 = FOZ.cdb.role
     roleDD:Select(r0 or "", r0 and FOZ.ROLE_NAME[r0] or "Nie wybrano")
+    UI.Text(p, "Rola dodatkowa:"):SetPoint("TOPLEFT", 524, -154)
+    local role2DD = UI.Dropdown(p, 84, function()
+        return {
+            { text = "Brak", value = "" },
+            { text = "Tank", value = "T" },
+            { text = "Heal", value = "H" },
+            { text = "DPS", value = "D" },
+        }
+    end, function(v)
+        FOZ.cdb.role2 = (v ~= "") and v or nil
+        FOZ:SendHello()
+        FOZ:Fire("PROFILE")
+    end)
+    role2DD:SetPoint("TOPLEFT", 624, -147)
+    local r2 = FOZ.cdb.role2
+    role2DD:Select(r2 or "", r2 and FOZ.ROLE_NAME[r2] or "Brak")
 
     -- Wygląd i powiadomienia
     UI.Text(p, "Wygląd i powiadomienia", "GameFontNormal"):SetPoint("TOPLEFT", 6, -122)

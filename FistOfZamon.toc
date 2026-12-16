@@ -2,7 +2,7 @@
 ## Title: |cffffd100Fist of Zamon|r
 ## Notes: Narzędzia gildii Fist of Zamon: skład, dungeony, wydarzenia, czat, profesje, skarbiec, mapa, rankingi.
 ## Author: Fist of Zamon
-## Version: 1.0.50
+## Version: 1.0.60
 ## SavedVariables: FistOfZamonDB
 ## SavedVariablesPerCharacter: FistOfZamonCharDB
 ## IconTexture: Interface\AddOns\FistOfZamon\Media\icon

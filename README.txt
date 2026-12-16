@@ -45,6 +45,12 @@ ZMIANY 1.0.5
 ZMIANY 1.0.6
 - Wydarzenia: edycja i usuwanie (autor i oficerowie) aktualizują także wpis w kalendarzu gry (szukany po tytule i godzinie).
 
+ZMIANY 1.0.60
+- Wydarzenia prywatne: przycisk "Zaproszeni:" w formularzu (do 25 osób z gildii, wyszukiwarka, [x]). Prywatne wydarzenie widzą tylko zaproszeni (znacznik [P]); wysyłane szeptem do zaproszonych online, reszta dostaje je przy synchronizacji. W kalendarzu gry tworzone jako wydarzenie osobiste z zaproszeniami.
+- Okno prośby o zaproszenie: wybór roli ptaszkami (Tank/Heal/DPS, wymagana co najmniej jedna; dwie = dual spec). Oficer widzi role w oknie Akceptuj/Odrzuć, a po przyjęciu role są widoczne dla całej gildii.
+- Rola dodatkowa (dual spec): Ustawienia -> "Rola dodatkowa". W składzie widać np. "Paladin H/D", filtr roli łapie obie role.
+- Powiadomienia oficerów: prośba idzie kanałem oraz zapasowo szeptem do osób z gildii online (/who). Diagnostyka: /foz join pokazuje liczbę odebranych próśb.
+
 ZMIANY 1.0.50
 - Prośby o przedmioty ze skarbca obsługują tylko 3 rangi: Master Blaster, Officer, Officer Alt (powiadomienie i lista próśb); prosić może każdy członek gildii.
 - Naprawa nazw dwuczłonowych: addon ustala pełną nazwę własnej postaci (np. "Sejlor Wariat") z echa własnej wiadomości i przenosi dane zapisane pod krótką nazwą. Likwiduje to duplikaty (np. w PvP i Rzemiośle), błędne rozpoznawanie własnych wiadomości oraz prośby o zaproszenie od graczy z dwuczłonowymi nazwami (nick brany teraz z nadawcy wiadomości).

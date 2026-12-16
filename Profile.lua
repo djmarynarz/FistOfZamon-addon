@@ -98,6 +98,13 @@ end
 -- Rola gracza: ręczny wybór (T/H/D) albo automatycznie ze specjalizacji, jeśli klient to udostępnia.
 FOZ.ROLE_NAME = { T = "Tank", H = "Heal", D = "DPS" }
 FOZ.ROLE_COLOR = { T = "|cff4f9bff", H = "|cff55ff55", D = "|cffff6060" }
+-- Ikony ról (tekstury Blizzarda, wstawiane do tekstu)
+local ICON_UV = { T = "0:67:67:134", H = "67:134:0:67", D = "134:200:67:134" }
+function FOZ.RoleIcon(r, size)
+    size = size or 14
+    if not ICON_UV[r] then return "" end
+    return "|TInterface\\LFGFrame\\UI-LFG-ICON-PORTRAITROLES:" .. size .. ":" .. size .. ":0:0:256:256:" .. ICON_UV[r] .. "|t "
+end
 function FOZ:MyRole()
     local r = self.cdb.role
     if r == "T" or r == "H" or r == "D" then return r end
@@ -106,10 +113,35 @@ function FOZ:MyRole()
         if ok then return ({ TANK = "T", HEALER = "H", DAMAGER = "D" })[role] end
     end
 end
-function FOZ:RoleTag(name)
+function FOZ:MyRole2()
+    local r = self.cdb.role2
+    if (r == "T" or r == "H" or r == "D") and r ~= self:MyRole() then return r end
+end
+-- Rola główna i dodatkowa (dual spec) gracza: z profilu, a gdy go brak - z podpowiedzi z przyjęcia do gildii.
+function FOZ:RoleOf(name)
     local p = self.db.profiles[name]
-    local r = p and p.role
-    if r and self.ROLE_NAME[r] then return self.ROLE_COLOR[r] .. self.ROLE_NAME[r] .. "|r" end
+    local r1, r2 = p and p.role, p and p.role2
+    if not r1 then
+        local h = self.db.roleHints and self.db.roleHints[name]
+        if h and #h > 0 then r1, r2 = h:sub(1, 1), h:sub(2, 2) end
+    end
+    if not self.ROLE_NAME[r1 or ""] then r1 = nil end
+    if not self.ROLE_NAME[r2 or ""] or r2 == r1 then r2 = nil end
+    return r1, r2
+end
+function FOZ:RoleTag(name)
+    local r1, r2 = self:RoleOf(name)
+    if not r1 then return end
+    local s = FOZ.RoleIcon(r1) .. self.ROLE_COLOR[r1] .. self.ROLE_NAME[r1] .. "|r"
+    if r2 then s = s .. " / " .. FOZ.RoleIcon(r2) .. self.ROLE_COLOR[r2] .. self.ROLE_NAME[r2] .. "|r" end
+    return s
+end
+function FOZ:RoleLetters(name)
+    local r1, r2 = self:RoleOf(name)
+    if not r1 then return "" end
+    local s = FOZ.RoleIcon(r1, 12):gsub(" $", "")
+    if r2 then s = s .. FOZ.RoleIcon(r2, 12):gsub(" $", "") end
+    return s
 end
 
 function FOZ:SendHello()
@@ -117,8 +149,8 @@ function FOZ:SendHello()
     local profs = self:ScanSkills()
     local me = self.db.profiles[self.player] or {}
     self.db.profiles[self.player] = me
-    me.main, me.about, me.profs, me.t, me.ver, me.role = self.cdb.main, self.cdb.about, profs, time(), self.version, self:MyRole()
-    local payload = table.concat({ self.version, FOZ.Clean(self.cdb.main), FOZ.Clean(self.cdb.about), EncodeProfs(profs), self:MyRole() or "" }, "^")
+    me.main, me.about, me.profs, me.t, me.ver, me.role, me.role2 = self.cdb.main, self.cdb.about, profs, time(), self.version, self:MyRole(), self:MyRole2()
+    local payload = table.concat({ self.version, FOZ.Clean(self.cdb.main), FOZ.Clean(self.cdb.about), EncodeProfs(profs), self:MyRole() or "", self:MyRole2() or "" }, "^")
     Comm:SendBig("HELLO", "GUILD", nil, payload)
 end
 
@@ -140,10 +172,11 @@ local function VersionNewer(a, b)
 end
 
 Comm:Register("HELLO", function(sender, _, payload)
-    local ver, main, about, profs, role = strsplit("^", payload or "")
+    local ver, main, about, profs, role, role2 = strsplit("^", payload or "")
     FOZ.db.profiles[sender] = {
         main = main or "", about = about or "", profs = DecodeProfs(profs), t = time(), ver = ver,
         role = (role == "T" or role == "H" or role == "D") and role or nil,
+        role2 = (role2 == "T" or role2 == "H" or role2 == "D") and role2 or nil,
     }
     FOZ.onlineAddon = FOZ.onlineAddon or {}
     FOZ.onlineAddon[sender] = GetTime()

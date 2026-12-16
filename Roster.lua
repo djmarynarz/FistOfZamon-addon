@@ -204,8 +204,8 @@ FOZ:RegisterPanel("roster", "Gildia", 1, function(parent)
         r.name:SetText(FOZ:ColorName(e.name, e.classFile) .. (FOZ:GetMain(e.name) ~= e.name and " |cff888888*|r" or ""))
         r.lvl:SetText(e.level)
         local pr = FOZ.db.profiles[e.name]
-        local rl = pr and pr.role
-        r.cls:SetText((e.class or "") .. (rl and FOZ.ROLE_NAME[rl] and (" " .. FOZ.ROLE_COLOR[rl] .. rl .. "|r") or ""))
+        local rl = FOZ:RoleLetters(e.name)
+        r.cls:SetText((e.class or "") .. (rl ~= "" and (" " .. rl) or ""))
         r.rnk:SetText(e.rank or "")
         r.zone:SetText(e.online and (e.zone ~= "" and e.zone or "online") or ("|cff999999" .. FOZ.LastSeen(e) .. "|r"))
     end)
@@ -322,8 +322,8 @@ FOZ:RegisterPanel("roster", "Gildia", 1, function(parent)
             if state.online and not e.online then ok = false end
             if state.inactive and (e.online or (e.days or 0) < 30) then ok = false end
             if state.role then
-                local pr = FOZ.db.profiles[e.name]
-                if not (pr and pr.role == state.role) then ok = false end
+                local a, b = FOZ:RoleOf(e.name)
+                if a ~= state.role and b ~= state.role then ok = false end
             end
             if state.class and e.class ~= state.class then ok = false end
             if state.rank and e.rank ~= state.rank then ok = false end

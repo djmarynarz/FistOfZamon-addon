@@ -3,7 +3,7 @@ local ADDON, FOZ = ...
 _G.FistOfZamon = FOZ
 
 FOZ.name    = "Fist of Zamon"
-FOZ.version = "1.0.50"
+FOZ.version = "1.0.60"
 FOZ.prefix  = "FOZ1"
 FOZ.ICON    = "Interface\\AddOns\\FistOfZamon\\Media\\icon"
 FOZ.player  = UnitName("player")
@@ -247,6 +247,8 @@ SlashCmdList["FISTOFZAMON"] = function(msg)
     elseif msg == "join" or msg == "kanal" then
         local id = GetChannelName(FOZ.JOIN_CHANNEL)
         FOZ:Print(string.format("Kanał próśb: %s | aktywny: %s | oficer: %s | może zapraszać: %s", (id and id > 0) and ("#" .. id) or "BRAK", tostring(FOZ.active), tostring(FOZ:IsOfficer()), tostring(CanGuildInvite and CanGuildInvite() or false)))
+        local rx = FOZ.joinRx
+        FOZ:Print("Odebrane prośby: " .. (rx and rx.n or 0) .. (rx and (" | ostatnia od " .. tostring(rx.from) .. " przez " .. tostring(rx.via)) or ""))
         if not id or id == 0 then pcall(JoinChannelByName, FOZ.JOIN_CHANNEL) end
     elseif msg == "ustawienia" or msg == "config" then UI:Open("settings")
     elseif msg == "mapa" then UI:Open("map")
